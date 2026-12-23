@@ -24,6 +24,8 @@ git clone https://github.com/RaYzzz24/yourowntester.git
 
 Then double-click `start.cmd` in the new folder. Your browser opens at http://localhost:4870. Close the black window to stop Checkup.
 
+![The start page: choose your own project or a GitHub repo, with earlier checks listed beside it](docs/start.png)
+
 The first check downloads about 140 MB of scanners into `.checkup\tools` in your Windows user folder. Every download is compared with a known checksum, and deleted if it does not match.
 
 Keep Checkup next to your projects, not inside one. Otherwise it is checked as part of that project.
