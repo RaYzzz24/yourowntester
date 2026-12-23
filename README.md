@@ -106,6 +106,6 @@ The tests use the real scanners and need the internet. Scanner versions and chec
 
 ## Licence
 
-No licence has been chosen for Checkup yet, so please ask before you reuse its code.
+Checkup is free to use, change and share, also in something you sell, under the [MIT licence](LICENSE). Keep the licence text with it.
 
 The scanners are not part of this repo. They are downloaded from their own projects and keep their own licences. Semgrep's rules are free for your own use, but may not be bundled into a product you sell.
