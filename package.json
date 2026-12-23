@@ -1,0 +1,17 @@
+{
+  "name": "checkup",
+  "version": "1.0.0",
+  "description": "Tests any project on this PC and scores its health",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test \"test/*.test.js\""
+  },
+  "dependencies": {
+    "playwright-core": "1.66.1"
+  }
+}

@@ -1,0 +1,66 @@
+# Checkup's own rules, for access mistakes that the shared rule set does not look for.
+rules:
+  - id: checkup-route-without-sign-in
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: >-
+      Check who is asking before this runs. Add a sign-in check to the route, for example a middleware that verifies the
+      login token, and only touch records that belong to that person. If a check is already applied somewhere else, mark
+      this as not a real problem.
+    metadata:
+      category: security
+      subcategory: [vuln]
+      cwe: ["CWE-862: Missing Authorization"]
+      references: ["https://owasp.org/Top10/A01_2021-Broken_Access_Control/"]
+    patterns:
+      # Exactly two arguments means no middleware stands between the address and the code.
+      - pattern-either:
+          - pattern-inside: $R.$VERB($PATH, async ($REQ, $RES) => { ... })
+          - pattern-inside: $R.$VERB($PATH, ($REQ, $RES) => { ... })
+          - pattern-inside: $R.$VERB($PATH, async function ($REQ, $RES) { ... })
+          - pattern-inside: $R.$VERB($PATH, function ($REQ, $RES) { ... })
+      - metavariable-regex:
+          metavariable: $VERB
+          regex: ^(get|post|put|patch|delete)$
+      - pattern-either:
+          - pattern: $M.findById($REQ.params.$ID, ...)
+          - pattern: $M.findByIdAndDelete($REQ.params.$ID, ...)
+          - pattern: $M.findByIdAndUpdate($REQ.params.$ID, ...)
+          - pattern: $M.findByIdAndRemove($REQ.params.$ID, ...)
+          - pattern: $M.findByPk($REQ.params.$ID, ...)
+          - pattern: '$M.deleteOne({_id: $REQ.params.$ID}, ...)'
+          - pattern: '$M.updateOne({_id: $REQ.params.$ID}, ...)'
+          - pattern: '$M.findOne({_id: $REQ.params.$ID}, ...)'
+          - pattern: '$M.findOneAndUpdate({_id: $REQ.params.$ID}, ...)'
+          - pattern: '$M.findOneAndDelete({_id: $REQ.params.$ID}, ...)'
+      # The handler looks at who is asking, or a check is applied to the whole router.
+      - pattern-not-inside: |
+          $R.$VERB($PATH, ($REQ, $RES) => { ... <... $REQ.user ...>; ... })
+      - pattern-not-inside: |
+          $R.$VERB($PATH, ($REQ, $RES) => { ... <... $REQ.session ...>; ... })
+      - pattern-not-inside: |
+          $R.$VERB($PATH, ($REQ, $RES) => { ... <... $REQ.auth ...>; ... })
+      - pattern-not-inside: |
+          $R.$VERB($PATH, ($REQ, $RES) => { ... <... $REQ.headers ...>; ... })
+      - pattern-not-inside: |
+          $R.$VERB($PATH, ($REQ, $RES) => { ... <... $REQ.cookies ...>; ... })
+      - pattern-not-inside: |
+          $R.use($AUTH);
+          ...
+  - id: checkup-saves-everything-sent
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: >-
+      List the fields people may change and copy only those, for example { name, code } instead of the whole request body.
+    metadata:
+      category: security
+      subcategory: [vuln]
+      cwe: ["CWE-915: Improperly Controlled Modification of Dynamically-Determined Object Attributes"]
+      references: ["https://cheatsheetseries.owasp.org/cheatsheets/Mass_Assignment_Cheat_Sheet.html"]
+    pattern-either:
+      - pattern: "$M.findByIdAndUpdate($ID, {$set: $REQ.body}, ...)"
+      - pattern: $M.findByIdAndUpdate($ID, $REQ.body, ...)
+      - pattern: "$M.updateOne($Q, {$set: $REQ.body}, ...)"
+      - pattern: $M.updateOne($Q, $REQ.body, ...)
+      - pattern: $M.create($REQ.body)
+      - pattern: new $M($REQ.body)
