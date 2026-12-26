@@ -10,9 +10,18 @@
   },
   "scripts": {
     "start": "node server.js",
+    "demo": "node cloud/demo.js",
     "test": "node --test \"test/*.test.js\""
   },
   "dependencies": {
+    "@aws-sdk/client-cognito-identity-provider": "^3.1197.0",
+    "@aws-sdk/client-dynamodb": "^3.1197.0",
+    "@aws-sdk/client-ec2": "^3.1197.0",
+    "@aws-sdk/client-s3": "^3.1197.0",
+    "@aws-sdk/client-s3-control": "^3.1197.0",
+    "@aws-sdk/client-sns": "^3.1197.0",
+    "@aws-sdk/client-sts": "^3.1197.0",
+    "aws-jwt-verify": "^5.2.1",
     "playwright-core": "1.66.1"
   }
 }

@@ -13,7 +13,7 @@ import { makeCopy } from '../lib/deep-review.js';
 import { finding } from '../lib/finding.js';
 import { inspect } from '../lib/project.js';
 import { run, whyFailed } from '../lib/run.js';
-import { separate } from '../lib/scan.js';
+import { separate } from '../lib/run-checks.js';
 import { applyIgnored, compare, score } from '../lib/score.js';
 import { scrub } from '../lib/scrub.js';
 import { HOME_DIR, install } from '../lib/tools.js';
@@ -83,7 +83,12 @@ test('keys are judged by where they are', () => {
   assert.equal(at('history'), 'critical');
   assert.equal(at('loose'), 'high');
   assert.equal(at('ignored', '.env'), 'info');
-  assert.equal(at('code', 'test/a.js'), 'low');
+  assert.equal(at('code', 'test/a.js'), 'medium'); // the exact format of a real key, so worth a look
+  assert.equal(at('code', 'test/a.js', 'generic-api-key'), 'low');
+  assert.equal(at('code', 'test/key.pem', 'private-key'), 'low');
+  assert.equal(at('sample'), 'info');
+  assert.equal(judge({ rule: 'gcp-api-key', file: 'REPORT.txt', where: 'code', web: true }), 'medium');
+  assert.equal(judge({ rule: 'stripe-access-token', file: 'a.js', where: 'code', testMode: true }), 'low');
   assert.equal(at('code', 'src/firebase.js', 'gcp-api-key'), 'medium');
   assert.equal(at('history', 'src/api.js', 'gcp-api-key'), 'high');
 });

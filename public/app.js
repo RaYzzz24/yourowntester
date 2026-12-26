@@ -3,6 +3,8 @@ const status = document.getElementById('status');
 const running = document.getElementById('running');
 let job = null;
 let view = '';
+const CLOUD = 'cloud' in document.documentElement.dataset; // the version that runs on AWS
+const DEMO = CLOUD && /^\/demo(\/|$)/.test(location.pathname);
 
 // ---------- small helpers ----------
 // Everything from a report goes in as text, never as HTML: file names and messages come from the scanned project.
@@ -40,12 +42,14 @@ const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const scoreText = (r) => (r.overall ?? '–');
 
 async function api(path, body) {
-  const res = await fetch(path, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {});
+  const res = await fetch(DEMO ? `/demo${path}` : path, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {});
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error ?? 'Checkup did not answer. Is its window still open?');
+  if (!res.ok) throw Object.assign(new Error(data.error ?? (CLOUD ? 'Checkup did not answer. Try again in a minute.' : 'Checkup did not answer. Is its window still open?')), { status: res.status });
   return data;
 }
+const out = h('button', { class: 'quiet', type: 'button', hidden: true, onclick: async () => { await api('/api/sign-out', {}); location.hash = '#/'; signIn(); } }, 'Sign out');
 function show(title, ...content) {
+  out.hidden = !CLOUD || DEMO || title === 'Sign in';
   document.title = title === 'Checkup' ? title : `${title} · Checkup`;
   main.replaceChildren(...content.filter(Boolean));
 }
@@ -108,9 +112,56 @@ function repoForm({ download = 0 }) {
   download > 0 && h('p', { class: 'muted' }, `The first check downloads the scanners it needs (${download} MB).`));
 }
 
+/** Starts the check inside AWS, waits for it and opens its report. */
+async function checkAccount(button, error) {
+  error.textContent = '';
+  button.disabled = true;
+  const label = button.textContent;
+  button.textContent = 'Checking…';
+  status.textContent = 'Checking every region. This can take a minute.';
+  try { const r = await api('/api/aws', {}); location.hash = `#/p/${r.projectId}/${r.runId}`; } catch (e) { if (e.status === 401) return route(); error.textContent = e.message; button.disabled = false; button.textContent = label; }
+}
+function awsForm() {
+  const error = h('p', { class: 'error', role: 'alert' });
+  const go = h('button', { class: 'main', type: 'submit' }, 'Check AWS account');
+  return h('form', { class: 'form', onsubmit: (e) => { e.preventDefault(); checkAccount(go, error); } },
+    h('p', { class: 'muted' }, 'It reads the settings of every region, which can take a minute. It never changes or deletes anything. The same check also runs every morning.'),
+    error,
+    h('div', { class: 'row actions' }, go));
+}
+
+function signIn(session = '', email = '') {
+  const error = h('p', { class: 'error', role: 'alert' });
+  const name = h('input', { type: 'email', id: 'email', value: email, autocomplete: 'username', required: true, readonly: !!session });
+  const password = h('input', { type: 'password', id: 'password', autocomplete: session ? 'new-password' : 'current-password', required: true, minlength: session ? 12 : false });
+  const go = h('button', { class: 'main', type: 'submit' }, session ? 'Save and sign in' : 'Sign in');
+  show('Sign in', h('section', { class: 'stack' },
+    h('h1', { tabindex: '-1' }, session ? 'Choose your own password' : 'Sign in to Checkup'),
+    h('p', { class: 'muted' }, session ? 'Use at least 12 characters, with capital and small letters and a number.' : 'Checkup looks for security holes and wasted money in an AWS account.'),
+    h('form', {
+      class: 'form',
+      onsubmit: async (e) => {
+        e.preventDefault();
+        error.textContent = '';
+        go.disabled = true;
+        try {
+          const r = await api('/api/sign-in', { email: name.value, password: password.value, ...(session && { session }) });
+          if (r.session) signIn(r.session, name.value); else await route();
+        } catch (err) { error.textContent = err.message; go.disabled = false; }
+      },
+    },
+    h('div', { class: 'field' }, h('label', { for: 'email' }, 'Email'), name),
+    h('div', { class: 'field' }, h('label', { for: 'password' }, session ? 'New password' : 'Password'), password),
+    error, h('div', { class: 'row actions' }, go)),
+    !session && h('p', {}, h('a', { href: '/demo' }, 'See a demo with made-up data'))));
+  main.querySelector('h1').focus({ preventScroll: true });
+}
+
 // What the start page checks. Kept while the page is open, so going back does not change it.
-let mode = 'folder';
-const MODES = {
+let mode = CLOUD ? 'aws' : 'folder';
+const MODES = CLOUD ? {
+  aws: ['My AWS account', 'Looks for ports and storage open to the whole internet, and for things you pay for but do not use.', awsForm],
+} : {
   folder: ['My project', 'Looks for leaked keys, unsafe code, vulnerable packages and bugs, then scores the project out of 100.', checkForm],
   repo: ['A GitHub repo', 'Tells you whether a repo from the internet looks safe, and whether you may import it, before you download it yourself.', repoForm],
 };
@@ -120,7 +171,7 @@ function startForm(download) {
   const pick = (next) => { mode = next; about.textContent = MODES[next][1]; place.replaceChildren(MODES[next][2]({ download })); };
   pick(mode);
   return [
-    h('fieldset', { class: 'modes' }, h('legend', { class: 'hidden' }, 'What do you want to check?'), Object.entries(MODES).map(([key, [label]]) => h('label', {},
+    Object.keys(MODES).length > 1 && h('fieldset', { class: 'modes' }, h('legend', { class: 'hidden' }, 'What do you want to check?'), Object.entries(MODES).map(([key, [label]]) => h('label', {},
       h('input', { type: 'radio', name: 'mode', value: key, checked: key === mode, onchange: () => pick(key) }), label))),
     about, place];
 }
@@ -137,7 +188,7 @@ async function home() {
       return h('li', {}, h('a', { href: `#/p/${p.id}/${last.runId}` }, h('span', { class: `sign ${tone}` }, icon(sign)),
         h('span', {}, h('h3', {}, p.name), h('span', {}, title), h('br'), h('span', { class: 'muted' }, when(last.finishedAt)))));
     })));
-  const list = own.length > 0 && h('section', { class: 'stack' }, h('h2', {}, 'Your projects'),
+  const list = own.length > 0 && h('section', { class: 'stack' }, h('h2', {}, CLOUD ? 'Reports' : 'Your projects'),
     h('ul', { class: 'projects' }, own.map((p) => {
       const last = p.history.at(-1);
       const before = p.history.at(-2);
@@ -147,8 +198,8 @@ async function home() {
         h('span', {}, h('h3', {}, p.name), h('span', {}, `${last.grade}${moved}`), h('br'), h('span', { class: 'muted' }, when(last.finishedAt)))));
     })));
   show('Checkup', h('div', { class: list || repoList ? 'start' : '' },
-    h('section', { class: 'stack' }, h('h1', { tabindex: '-1' }, 'What do you want to check?'),
-      startForm(download)),
+    h('section', { class: 'stack' }, h('h1', { tabindex: '-1' }, CLOUD ? 'Check your AWS account' : 'What do you want to check?'),
+      DEMO ? h('p', {}, 'This demo shows a report with made-up data. Open it below. ', h('a', { href: '/' }, 'Sign in')) : startForm(download)),
     (list || repoList) && h('div', { class: 'lists' }, list, repoList)));
 }
 
@@ -212,6 +263,7 @@ const group = (findings) => {
 };
 function place(report, f) {
   if (!f.file) return null;
+  if (report.aws) return h('a', { class: 'mono', href: f.link, title: 'Open in AWS', target: '_blank', rel: 'noopener noreferrer' }, f.file);
   const label = f.line ? `${f.file}:${f.line}` : f.file;
   if (report.repo) return h('a', { class: 'mono', href: `${report.repo.url}/blob/${report.repo.commit}/${f.file.split('/').map(encodeURIComponent).join('/')}${f.line ? `#L${f.line}` : ''}`, title: 'Read on GitHub', target: '_blank', rel: 'noopener noreferrer' }, label);
   return h('a', { class: 'mono', href: encodeURI(`vscode://file/${report.folder.replaceAll('\\', '/')}/${f.file}${f.line ? `:${f.line}` : ''}`), title: 'Open in VS Code' }, label);
@@ -242,7 +294,7 @@ function problem(report, items, { added = new Set(), ignore = null, ignored = fa
       items.length > LIMIT && h('p', { class: 'muted' }, `And ${items.length - LIMIT} more.`)),
     h('div', { class: 'row' },
       ignore && h('button', { type: 'button', onclick: () => ignore(items.map((i) => i.id)) }, items.length > 1 ? (ignored ? 'Count all again' : 'None of these are real problems') : undo),
-      /^https:\/\//.test(f.link) && h('a', { class: 'link', href: f.link, target: '_blank', rel: 'noopener noreferrer' }, 'Read more')));
+      !report.aws && /^https:\/\//.test(f.link) && h('a', { class: 'link', href: f.link, target: '_blank', rel: 'noopener noreferrer' }, 'Read more')));
   // The inside is only built when opened, so a report with thousands of findings stays quick.
   const el = h('details', { ontoggle: () => { if (el.open && el.children.length === 1) el.append(body()); } },
     h('summary', {}, sev(f.severity), h('span', { class: 'title' }, f.title, fresh > 0 && h('span', { class: 'tag' }, fresh === items.length ? 'New' : `${fresh} new`)), h('span', { class: 'count muted' }, items.length > 1 ? `${items.length} places` : ''), icon('open', 'chevron')));
@@ -283,8 +335,8 @@ async function report(id, runId, keep = {}) {
     const shown = inArea();
     const name = area === 'new' ? 'New problems' : area ? r.areas[area].label : 'Problems';
     heading.textContent = name;
-    list.replaceChildren(...(shown.length ? group(shown).map((g) => problem(r, g, { added, ignore: ignoring(true) })) : [h('p', { class: 'empty' }, area ? 'Nothing to fix here.' : 'These checks found no problems. That does not prove there are no bugs.')]));
-    copy.hidden = !shown.length || !!r.repo; // the list asks Claude to fix a folder on this PC
+    list.replaceChildren(...(shown.length ? group(shown).map((g) => problem(r, g, { added, ignore: DEMO ? null : ignoring(true) })) : [h('p', { class: 'empty' }, area ? 'Nothing to fix here.' : 'These checks found no problems. That does not prove there are no bugs.')]));
+    copy.hidden = !shown.length || !!r.repo || !!r.aws; // the list asks Claude to fix a folder on this PC
     for (const b of areas.children) b.setAttribute('aria-pressed', String(b.dataset.area === area));
   };
   const areaButton = (key, label, value, detail, share) => {
@@ -312,8 +364,8 @@ async function report(id, runId, keep = {}) {
   pick(area);
 
   const againBox = h('div', { class: 'panel', hidden: true }, checkForm({ folder: r.folder, options: project.options, isNew: false }));
-  const repeatRepo = async () => { againButton.disabled = true; try { await api('/api/repo', { link: r.repo.url }); location.hash = '#/running'; } catch (e) { say.textContent = e.message; againButton.disabled = false; } };
-  const againButton = r.repo ? h('button', { class: 'main', type: 'button', onclick: repeatRepo }, 'Check again') : h('button', { class: 'main', type: 'button', 'aria-expanded': 'false', onclick: () => { againBox.hidden = !againBox.hidden; againButton.setAttribute('aria-expanded', String(!againBox.hidden)); deepBox.hidden = true; } }, 'Check again');
+  const repeat = async () => { if (r.aws) return checkAccount(againButton, say); againButton.disabled = true; try { await api('/api/repo', { link: r.repo.url }); location.hash = '#/running'; } catch (e) { say.textContent = e.message; againButton.disabled = false; } };
+  const againButton = r.repo || r.aws ? h('button', { class: 'main', type: 'button', onclick: repeat }, 'Check again') : h('button', { class: 'main', type: 'button', 'aria-expanded': 'false', onclick: () => { againBox.hidden = !againBox.hidden; againButton.setAttribute('aria-expanded', String(!againBox.hidden)); deepBox.hidden = true; } }, 'Check again');
   const startDeep = h('button', { class: 'main', type: 'button', onclick: async () => {
     startDeep.disabled = true;
     try { await api('/api/review', { projectId: id, runId }); location.hash = '#/running'; } catch (e) { say.textContent = e.message; startDeep.disabled = false; }
@@ -325,8 +377,8 @@ async function report(id, runId, keep = {}) {
   show(r.name,
     h('section', { class: 'stack' },
       h('div', { class: 'head' },
-        h('div', {}, h('h1', { tabindex: '-1' }, r.name), h('p', { class: 'muted' }, r.repo ? h('a', { class: 'mono', href: r.repo.url, target: '_blank', rel: 'noopener noreferrer' }, r.folder) : h('span', { class: 'mono' }, r.folder)), h('p', { class: 'muted' }, `Checked ${when(r.finishedAt)}, ${r.files.toLocaleString()} files.`, newest !== runId && [' This is an older report. ', h('a', { href: `#/p/${id}/${newest}` }, 'Open the newest')])),
-        h('div', { class: 'row actions' }, againButton, !r.repo && deepButton)),
+        h('div', {}, h('h1', { tabindex: '-1' }, r.name), h('p', { class: 'muted' }, r.repo ? h('a', { class: 'mono', href: r.repo.url, target: '_blank', rel: 'noopener noreferrer' }, r.folder) : h('span', { class: 'mono' }, r.folder)), h('p', { class: 'muted' }, `Checked ${when(r.finishedAt)}, ${r.aws ? plural(r.aws.regions, 'region') : `${r.files.toLocaleString()} files`}.`, newest !== runId && [' This is an older report. ', h('a', { href: `#/p/${id}/${newest}` }, 'Open the newest')])),
+        !DEMO && h('div', { class: 'row actions' }, againButton, !r.repo && !r.aws && deepButton)),
       say, againBox, deepBox),
     r.repo && answers(r, (a) => { pick(a); heading.focus({ preventScroll: true }); heading.scrollIntoView({ block: 'start' }); }),
 
@@ -360,6 +412,7 @@ async function route() {
     else if (wanted) await report(wanted[1], wanted[2]);
     else { view = '#/'; await home(); }
   } catch (e) {
+    if (e.status === 401) return signIn();
     show('Problem', h('section', { class: 'stack' }, h('h1', { tabindex: '-1' }, 'That did not work'), h('p', { class: 'error' }, e.message), h('div', {}, h('a', { class: 'btn', href: '#/' }, 'Go to the start page'))));
   }
   scrollTo(0, 0);
@@ -367,7 +420,7 @@ async function route() {
 }
 addEventListener('hashchange', route);
 
-const events = new EventSource('/api/events');
+const events = CLOUD ? {} : new EventSource('/api/events');
 events.onmessage = (e) => {
   const before = job;
   job = JSON.parse(e.data);
@@ -384,5 +437,7 @@ events.onmessage = (e) => {
     if (now) status.textContent = `${now.label}: ${STATE[now.status]}`;
   }
 };
+running.after(out);
+if (DEMO) running.after(h('span', { class: 'muted' }, 'Demo with made-up data'));
 addEventListener('hashchange', () => { running.hidden = !(job && !job.result) || view === '#/running'; });
 route();

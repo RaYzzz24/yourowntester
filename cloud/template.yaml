@@ -1,0 +1,241 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Checkup for AWS. A private website that checks this account, keeps the reports and emails one each morning. It can read the account, but not change it.
+
+Parameters:
+  Email:
+    Type: String
+    AllowedPattern: '[^@\s]+@[^@\s]+\.[^@\s]+'
+    Description: Your email. It is your sign-in name, and gets the daily report and the cost warning.
+  Cap:
+    Type: Number
+    Default: 5
+    MinValue: 0
+    Description: How many requests may run at once, which also allows ten times as many per second. Use 0 only if this account's own limit is 10, because AWS then refuses a cap.
+
+Conditions:
+  HasCap: !Not [!Equals [!Ref Cap, 0]]
+
+Resources:
+  # ---------- who may sign in: only you ----------
+  People:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      UserPoolTier: LITE
+      UsernameAttributes: [email]
+      AutoVerifiedAttributes: [email]
+      AdminCreateUserConfig:
+        AllowAdminCreateUserOnly: true
+        InviteMessageTemplate:
+          EmailSubject: Your first Checkup password
+          EmailMessage: 'Sign in to Checkup as {username} with this password: {####}<br>You then choose your own. This one stops working after 7 days.'
+      Policies:
+        PasswordPolicy:
+          MinimumLength: 12
+          RequireLowercase: true
+          RequireUppercase: true
+          RequireNumbers: true
+          RequireSymbols: false
+          TemporaryPasswordValidityDays: 7
+
+  Website:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      UserPoolId: !Ref People
+      GenerateSecret: false
+      ExplicitAuthFlows: [ALLOW_USER_PASSWORD_AUTH, ALLOW_REFRESH_TOKEN_AUTH]
+      PreventUserExistenceErrors: ENABLED
+      AccessTokenValidity: 8
+      TokenValidityUnits:
+        AccessToken: hours
+
+  You:
+    Type: AWS::Cognito::UserPoolUser
+    Properties:
+      UserPoolId: !Ref People
+      Username: !Ref Email
+      DesiredDeliveryMediums: [EMAIL]
+      UserAttributes:
+        - Name: email
+          Value: !Ref Email
+        - Name: email_verified
+          Value: 'true'
+
+  # ---------- the reports ----------
+  Reports:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PROVISIONED # the always-free allowance does not cover on-demand
+      ProvisionedThroughput:
+        ReadCapacityUnits: 5
+        WriteCapacityUnits: 5
+      AttributeDefinitions:
+        - AttributeName: pk
+          AttributeType: S
+        - AttributeName: sk
+          AttributeType: S
+      KeySchema:
+        - AttributeName: pk
+          KeyType: HASH
+        - AttributeName: sk
+          KeyType: RANGE
+
+  Mail:
+    Type: AWS::SNS::Topic
+    Properties:
+      Subscription:
+        - Protocol: email
+          Endpoint: !Ref Email
+
+  # ---------- the program ----------
+  Logs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      RetentionInDays: 7
+
+  Checkup:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ..
+      Handler: cloud/handler.handler
+      Runtime: nodejs24.x
+      Architectures: [arm64]
+      MemorySize: 512
+      Timeout: 180
+      ReservedConcurrentExecutions: !If [HasCap, !Ref Cap, !Ref AWS::NoValue]
+      LoggingConfig:
+        LogGroup: !Ref Logs
+      Environment:
+        Variables:
+          TABLE: !Ref Reports
+          TOPIC: !Ref Mail
+          POOL: !Ref People
+          CLIENT: !Ref Website
+      FunctionUrlConfig:
+        AuthType: NONE # the page must open before you can sign in. cloud/web.js guards everything else
+      EventInvokeConfig:
+        MaximumRetryAttempts: 0
+      Events:
+        EveryMorning:
+          Type: ScheduleV2
+          Properties:
+            ScheduleExpression: cron(47 8 * * ? *)
+            ScheduleExpressionTimezone: Asia/Kolkata
+      Policies:
+        - SNSPublishMessagePolicy:
+            TopicName: !GetAtt Mail.TopicName
+        - Version: '2012-10-17'
+          Statement:
+            - Sid: KeepReports
+              Effect: Allow
+              Action: ['dynamodb:GetItem', 'dynamodb:PutItem', 'dynamodb:Query']
+              Resource: !GetAtt Reports.Arn
+            # A test compares this list with the requests the checks really send.
+            - Sid: ReadTheAccount
+              Effect: Allow
+              Action:
+                - ec2:DescribeAddresses
+                - ec2:DescribeInstances
+                - ec2:DescribeNetworkInterfaces
+                - ec2:DescribeRegions
+                - ec2:DescribeSecurityGroups
+                - ec2:DescribeVolumes
+                - s3:GetAccountPublicAccessBlock
+                - s3:GetBucketAcl
+                - s3:GetBucketPolicyStatus
+                - s3:GetBucketPublicAccessBlock
+                - s3:ListAllMyBuckets
+              Resource: '*'
+
+  # Web addresses made after October 2025 need this second permission as well.
+  OpenWebsite:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref Checkup
+      Principal: '*'
+      InvokedViaFunctionUrl: true
+
+  # ---------- an off switch, so strangers cannot run up a bill ----------
+  # 1,000 requests in every hour of a month is still inside the free million.
+  TooManyVisits:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: Checkup got more than 1,000 requests in an hour, so it was switched off to keep it free. The README explains how to switch it on again.
+      Namespace: AWS/Lambda
+      MetricName: Invocations
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref Checkup
+      Statistic: Sum
+      Period: 3600
+      EvaluationPeriods: 1
+      Threshold: 1000
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!GetAtt SwitchOff.Arn, !Ref Mail]
+
+  SwitchOff:
+    Type: AWS::Serverless::Function
+    Properties:
+      Runtime: nodejs24.x
+      Architectures: [arm64]
+      Handler: index.handler
+      Timeout: 30
+      LoggingConfig:
+        LogGroup: !Ref Logs
+      InlineCode: |
+        const { LambdaClient, PutFunctionConcurrencyCommand } = require('@aws-sdk/client-lambda');
+        // AWS refuses requests to a function with no room to run, and does not charge for them.
+        exports.handler = () => new LambdaClient({}).send(new PutFunctionConcurrencyCommand({ FunctionName: process.env.SITE, ReservedConcurrentExecutions: 0 }));
+      Environment:
+        Variables:
+          SITE: !Ref Checkup
+      Policies:
+        - Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Action: lambda:PutFunctionConcurrency
+              Resource: !GetAtt Checkup.Arn
+
+  LetAlarmSwitchOff:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref SwitchOff
+      Principal: lambda.alarms.cloudwatch.amazonaws.com
+      SourceAccount: !Ref AWS::AccountId
+      SourceArn: !GetAtt TooManyVisits.Arn
+
+  # ---------- a warning if this account ever costs money ----------
+  CostWarning:
+    Type: AWS::Budgets::Budget
+    Properties:
+      Budget:
+        BudgetType: COST
+        TimeUnit: MONTHLY
+        BudgetLimit:
+          Amount: 1
+          Unit: USD
+      NotificationsWithSubscribers:
+        - Notification:
+            NotificationType: ACTUAL
+            ComparisonOperator: GREATER_THAN
+            Threshold: 1
+          Subscribers:
+            - SubscriptionType: EMAIL
+              Address: !Ref Email
+
+Outputs:
+  Site:
+    Description: Your private Checkup website
+    Value: !GetAtt CheckupUrl.FunctionUrl
+  Demo:
+    Description: The demo with made-up data, for your portfolio
+    Value: !Sub '${CheckupUrl.FunctionUrl}demo'
+  SwitchOn:
+    Description: Paste this in CloudShell to switch the website on again after too many visits
+    Value: !If
+      - HasCap
+      - !Sub 'aws lambda put-function-concurrency --function-name ${Checkup} --reserved-concurrent-executions ${Cap}'
+      - !Sub 'aws lambda delete-function-concurrency --function-name ${Checkup}'

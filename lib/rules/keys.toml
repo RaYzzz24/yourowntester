@@ -1,0 +1,15 @@
+# Gitleaks' own rules, plus passwords inside database addresses, which it does not look for.
+[extend]
+useDefault = true
+
+[[rules]]
+id = "database-url-password"
+description = "A database address with its password"
+regex = '''(?i)\b(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|rediss?|amqps?)://[^\s:/@"'`]*:([^\s@/"'`${}<>]{6,})@[^\s/"'`:?,]+'''
+secretGroup = 1
+keywords = ["postgres", "mysql", "mariadb", "mongodb", "redis", "amqp"]
+
+# A name without a dot is a database on the same PC or in the same Docker network.
+[[rules.allowlists]]
+regexTarget = "match"
+regexes = ['''@[^.@]+$''', '''@127\.0\.0\.1$''', '''(?i)[@.]example\.(?:com|org|net)$''']

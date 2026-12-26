@@ -1,0 +1,16 @@
+[{{ range $i, $f := . }}{{ if $i }},{{ end }}{
+"RuleID":{{ toJson $f.RuleID }},"File":{{ toJson $f.File }},"StartLine":{{ $f.StartLine }},"Commit":{{ toJson $f.Commit }},
+"print":{{ toJson (sha256sum $f.Secret) }},
+"kinds":{{ len (uniq (splitList "" $f.Secret)) }},
+"published":{{ regexMatch "AKIAIOSFODNN7|wJalrXUtnFEMI|SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV" $f.Secret }},
+"words":{{ regexMatch "your|Your|YOUR|fake|Fake|FAKE|x{4}|X{4}|\\*{4}|(?i:example|sample|dummy|placeholder|change[-_ ]?(me|this)|replace|goes[-_ ]?here|do[-_ ]?not[-_ ]?use|redacted)" $f.Secret }},
+"plainWord":{{ regexMatch "(?i)^(my|your)?[-_]?(db|database)?[-_]?(password|passwd)$" $f.Secret }},
+"testWord":{{ regexMatch "(?i)(^|[-_])(test|demo|mock|foo|bar)([-_]|$)" $f.Secret }},
+"sequence":{{ regexMatch "(?i)abcdef|012345|123456|987654|1a2b3c|a1b2c3|qwerty" $f.Secret }},
+"testMode":{{ regexMatch "^[sr]k_test_" $f.Secret }},
+"hex":{{ regexMatch "^([0-9a-fA-F]{32}|[0-9a-fA-F]{40}|[0-9a-fA-F]{64}|[0-9a-fA-F]{128})$" $f.Secret }},
+"uuid":{{ regexMatch "(?i)^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$" $f.Secret }},
+"password":{{ regexMatch "(?i)passw|pwd" $f.Match }},
+"hashName":{{ regexMatch "(?i)hash|digest|checksum|integrity|sha[0-9]|etag|fingerprint|cache|commit" $f.Match }},
+"secretName":{{ regexMatch "(?i)secret|token|passw|pwd|api|auth|cred" $f.Match }}
+}{{ end }}]
