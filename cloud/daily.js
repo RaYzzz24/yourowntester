@@ -10,7 +10,7 @@ export function email(report) {
   const problems = counted.filter((f) => f.severity !== 'info');
   const notes = counted.filter((f) => f.severity === 'info');
   const gaps = report.checks.filter((c) => c.status !== 'done');
-  const lines = (list) => list.slice(0, MAX).flatMap((f) => [`[${f.severity.toUpperCase()}] ${f.title}`, `  ${f.file}: ${f.details}`, `  ${f.fix}`, '']);
+  const lines = (list) => list.slice(0, MAX).flatMap((f) => [`[${f.severity.toUpperCase()}] ${f.title}`, `  ${f.file}${f.details && `: ${f.details}`}`, `  ${f.fix}`, '']);
   return {
     Subject: `Checkup for AWS: ${gaps.length ? 'not complete, ' : ''}${plural(problems.length, 'problem')}`,
     Message: [

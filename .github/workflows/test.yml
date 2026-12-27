@@ -1,0 +1,51 @@
+name: Tests
+on:
+  push:
+  pull_request:
+
+# Free on a public repository. It never signs in to AWS, and needs no secrets.
+permissions:
+  contents: read
+
+jobs:
+  cloud:
+    name: Cloud version on Linux, packed the way AWS runs it
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      AWS_DEFAULT_REGION: ap-south-1
+      SAM_CLI_TELEMETRY: 0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: node --test test/aws.test.js
+      - run: npm audit --omit=dev --audit-level=high
+      - run: sam validate --lint --template cloud/template.yaml
+      - run: sam build --template cloud/template.yaml
+      - name: The packed program starts and shows the demo
+        env:
+          TABLE: t
+          TOPIC: t
+          POOL: ap-south-1_Abc123456
+          CLIENT: c
+          AWS_REGION: ap-south-1
+        run: node test/packed.js .aws-sam/build/Checkup
+
+  pc:
+    name: PC version on Windows
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npm test

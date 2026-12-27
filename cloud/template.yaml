@@ -136,10 +136,22 @@ Resources:
               Action:
                 - ec2:DescribeAddresses
                 - ec2:DescribeInstances
+                - ec2:DescribeNatGateways
                 - ec2:DescribeNetworkInterfaces
                 - ec2:DescribeRegions
                 - ec2:DescribeSecurityGroups
+                - ec2:DescribeSnapshots
                 - ec2:DescribeVolumes
+                - elasticloadbalancing:DescribeLoadBalancers
+                - elasticloadbalancing:DescribeTargetGroups
+                - elasticloadbalancing:DescribeTargetHealth
+                - iam:GetAccessKeyLastUsed
+                - iam:GetAccountSummary
+                - iam:GetLoginProfile
+                - iam:ListAccessKeys
+                - iam:ListMFADevices
+                - iam:ListUsers
+                - rds:DescribeDBInstances
                 - s3:GetAccountPublicAccessBlock
                 - s3:GetBucketAcl
                 - s3:GetBucketPolicyStatus

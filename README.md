@@ -75,18 +75,19 @@ This part runs completely in your own AWS account, as a private website. Nothing
 
 | Area | Share of the score | What it looks for |
 |---|---|---|
-| Open ports | 25 | Databases, server logins and other ports open to the whole internet |
-| Public storage | 25 | S3 buckets that anyone can reach |
-| Paid for but unused | 10 | Stopped servers with disks, disks without a server, reserved IP addresses nobody uses |
+| Who can sign in | 30 | An owner login without MFA or with an access key, users without MFA, old and forgotten access keys |
+| Servers and ports | 25 | Databases, server logins and other ports open to the whole internet, and servers that still allow IMDSv1 |
+| Public data | 25 | S3 buckets, disk copies and databases that people outside can reach |
+| Paid for but unused | 10 | Stopped servers and databases, disks without a server, idle load balancers, reserved IP addresses nobody uses |
 
-It also lists running servers, as a reminder. Amounts are estimates at US prices.
+Problems that match a rule in the [CIS AWS Foundations Benchmark 5.0](https://docs.aws.amazon.com/securityhub/latest/userguide/cis-aws-foundations-benchmark.html) show its number. It covers a small part of that standard, not all of it. It also lists running servers, databases and NAT gateways, as a reminder. Amounts are estimates at US prices.
 
 ```mermaid
 flowchart LR
   You[Your browser] -->|HTTPS| L[Lambda: website and checks]
   S[EventBridge Scheduler] -->|every morning| L
   L -->|who is this?| C[Cognito]
-  L -->|only reads| A[EC2 and S3 settings]
+  L -->|only reads| A[Sign-in, server, database and storage settings]
   L -->|keeps reports| D[DynamoDB]
   L --> N[SNS] --> E[Your email]
 ```
@@ -94,8 +95,8 @@ flowchart LR
 ### Why it is built this way
 
 - **Only you can sign in.** Cognito holds one user, and nobody can register. Every request except the page itself and the demo needs a valid sign-in.
-- **It cannot change your account.** Its role may read EC2 and S3 settings, use its own table and send its own email. A test fails if the code asks for more than the role allows.
-- **A gap never looks like a clean result.** If one region cannot be read, there is no score.
+- **It cannot change your account.** Its role may read the settings above, use its own table and send its own email. A test fails if the code asks for more than the role allows.
+- **A gap never looks like a clean result.** If one region, bucket or user cannot be read, there is no score.
 - **It is made to stay in the always-free limits.** The table has a fixed low capacity, logs are deleted after 7 days, and a budget emails you as soon as the account costs more than one cent in a month.
 - **Strangers cannot run up a bill.** The website handles a few requests at a time. After more than 1,000 requests in an hour it switches itself off and emails you, and AWS does not charge for the requests it then refuses. Visitors to the demo cannot start a check.
 
@@ -145,7 +146,7 @@ On a running app, Checkup opens pages, presses nothing, and blocks requests that
 - Scanners raise false alarms and miss things. Treat a report as a starting point.
 - Unity, Unreal and Godot projects get code, key and package checks. Nothing plays the game.
 - Pages behind a login are not tested.
-- Checkup for AWS looks at EC2 and S3 only. It does not read your bill, so other services can still cost money.
+- Checkup for AWS looks at IAM users, EC2, load balancers, RDS and S3. It does not read what IAM policies allow, or check other services. It does not read your bill, so other services can still cost money.
 
 ## Changing it
 

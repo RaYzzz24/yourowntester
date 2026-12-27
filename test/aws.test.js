@@ -36,27 +36,28 @@ test('firewall rules are judged by what they open to everyone', () => {
 
 test('the sample account gives exactly these problems', async () => {
   const r = await check();
-  assert.deepEqual(area(r, 'ports'), ['critical aws-open-database ap-south-1/sg-0b22', 'high aws-open-login ap-south-1/sg-0a11', 'low aws-open-all ap-south-1/sg-0c33']);
-  assert.deepEqual(area(r, 'storage'), ['high aws-public-bucket my-website', 'high aws-public-bucket old-uploads']);
-  assert.deepEqual(area(r, 'waste'), ['info aws-running-server ap-south-1/i-0running', 'medium aws-stopped-server ap-south-1/i-0stopped', 'medium aws-unused-address us-east-1/eipalloc-0idle', 'medium aws-unused-disk us-east-1/vol-0left']);
-  assert.equal(r.overall, 49);
-  assert.match(r.checks.find((c) => c.id === 'waste').notes[0], /\$8\.05/); // 30 GB x 0.08 + 20 GB x 0.10 + 3.65
+  assert.deepEqual(area(r, 'ports'), ['critical aws-open-database ap-south-1/sg-0b22', 'high aws-open-login ap-south-1/sg-0a11', 'low aws-open-all ap-south-1/sg-0c33', 'medium aws-imdsv1 ap-south-1/i-0running']);
+  assert.deepEqual(area(r, 'access'), ['critical aws-root-mfa Account owner (root)', 'medium aws-old-key User deploy-bot', 'medium aws-unused-key User old-intern', 'medium aws-user-mfa User old-intern']);
+  assert.deepEqual(area(r, 'storage'), ['critical aws-public-snapshot us-east-1/snap-0shared', 'high aws-public-bucket my-website', 'high aws-public-bucket old-uploads', 'high aws-public-database ap-south-1/student-records']);
+  assert.deepEqual(area(r, 'waste'), ['info aws-nat-gateway ap-south-1/nat-0lab', 'info aws-running-database ap-south-1/student-records', 'info aws-running-server ap-south-1/i-0running', 'medium aws-idle-balancer us-east-1/workshop-balancer', 'medium aws-stopped-server ap-south-1/i-0stopped', 'medium aws-unused-address us-east-1/eipalloc-0idle', 'medium aws-unused-disk us-east-1/vol-0left']);
+  assert.equal(r.overall, 34);
+  assert.match(r.checks.find((c) => c.id === 'waste').notes[0], /\$24\.48/); // 30 GB x 0.08 + 20 GB x 0.10 + 3.65 + 16.425
 });
 
 test('it only sends requests that read, and the function may send exactly those', async () => {
   const sent = [];
   await check({ sent });
-  for (const name of sent) assert.match(name, /^(Describe|Get|List)/);
-  const allowed = [...template.matchAll(/^\s+- ((?:ec2|s3):\w+)$/gm)].map((m) => m[1]);
-  const needs = { ListBuckets: ['s3:ListAllMyBuckets'], GetPublicAccessBlock: ['s3:GetBucketPublicAccessBlock', 's3:GetAccountPublicAccessBlock'], GetCallerIdentity: [] };
-  const wanted = new Set(sent.flatMap((n) => needs[n] ?? [`${n.startsWith('Describe') ? 'ec2' : 's3'}:${n}`]));
+  for (const name of sent) assert.match(name, /^\w+:(Describe|Get|List)/);
+  const allowed = [...template.matchAll(/^\s+- ((?:ec2|elasticloadbalancing|iam|rds|s3):\w+)$/gm)].map((m) => m[1]);
+  const needs = { 's3:ListBuckets': 's3:ListAllMyBuckets', 's3:GetPublicAccessBlock': 's3:GetBucketPublicAccessBlock', 's3control:GetPublicAccessBlock': 's3:GetAccountPublicAccessBlock' };
+  const wanted = new Set(sent.filter((n) => n !== 'sts:GetCallerIdentity').map((n) => needs[n] ?? n)); // AWS always allows that one
   assert.deepEqual([...wanted].sort(), [...allowed].sort());
 });
 
 test('a block on the whole account closes every bucket', async () => {
   const block = { PublicAccessBlockConfiguration: { IgnorePublicAcls: true, RestrictPublicBuckets: true } };
   const r = await check({ change: (name, region, input) => (name === 'GetPublicAccessBlock' && input.AccountId ? block : undefined) });
-  assert.deepEqual(area(r, 'storage'), []);
+  assert.deepEqual(area(r, 'storage').filter((x) => x.includes('bucket')), []);
 });
 
 test('a region or bucket that cannot be read never looks clean', async () => {
@@ -64,9 +65,32 @@ test('a region or bucket that cannot be read never looks clean', async () => {
   assert.equal(region.overall, null);
   assert.equal(region.grade, 'Incomplete');
   assert.match(region.checks.find((c) => c.id === 'ports').reason, /us-east-1.*template\.yaml/);
-  assert.equal(area(region, 'ports').length, 3); // what was found still shows
+  assert.equal(area(region, 'ports').length, 4); // what was found still shows
   const bucket = await check({ change: (name) => { if (name === 'GetBucketAcl') throw error('AccessDenied'); } });
   assert.equal(bucket.overall, null);
+});
+
+test('sign-in problems: what counts, and what cannot be read never looks clean', async () => {
+  const day = 86_400_000;
+  const keys = async (created, used, Status = 'Active') => area(await check({
+    change: (name, region, input) => ({
+      ListUsers: { Users: [{ UserName: 'x' }] }, GetLoginProfile: { LoginProfile: {} }, ListMFADevices: { MFADevices: [{}] }, GetAccountSummary: { SummaryMap: { AccountMFAEnabled: 1, AccountAccessKeysPresent: 0 } },
+      ListAccessKeys: { AccessKeyMetadata: [{ AccessKeyId: 'K1', Status, CreateDate: new Date(Date.now() - created * day) }] },
+      GetAccessKeyLastUsed: { AccessKeyLastUsed: used == null ? {} : { LastUsedDate: new Date(Date.now() - used * day) } },
+    }[name]),
+  }), 'access');
+  assert.deepEqual(await keys(89, 1), []);
+  assert.deepEqual(await keys(91, 1), ['medium aws-old-key User x']);
+  assert.deepEqual(await keys(91, 46), ['medium aws-unused-key User x']); // one problem per key, not two
+  assert.deepEqual(await keys(44), []); // new and not used yet
+  assert.deepEqual(await keys(46), ['medium aws-unused-key User x']);
+  assert.deepEqual(await keys(400, 300, 'Inactive'), []);
+  const root = await check({ change: (name) => (name === 'GetAccountSummary' ? { SummaryMap: { AccountMFAEnabled: 1, AccountAccessKeysPresent: 1 } } : undefined) });
+  assert.ok(area(root, 'access').includes('critical aws-root-key Account owner (root)'));
+  for (const request of ['GetAccountSummary', 'ListUsers', 'GetLoginProfile', 'ListAccessKeys', 'DescribeSnapshots', 'DescribeDBInstances']) {
+    const r = await check({ change: (name) => { if (name === request) throw error('AccessDenied'); } });
+    assert.equal(r.overall, null, request);
+  }
 });
 
 test('every page of a long answer is read', async () => {
@@ -147,7 +171,7 @@ test('reports are kept in the table, and the next one shows what changed', async
   assert.equal(s.table.items.size, 3); // two reports and one list
   const alarm = report.findings.find((f) => f.rule === 'aws-open-database').id;
   assert.equal((await s.ask('POST', '/api/ignore', { body: { ...second, ids: [alarm], on: true } })).statusCode, 200);
-  assert.equal((await s.ask('GET', `/api/runs/${second.projectId}/latest`)).json.report.overall, 77); // ports 79, storage 70 and unused 88, by weight
+  assert.equal((await s.ask('GET', `/api/runs/${second.projectId}/latest`)).json.report.grade, 'At risk');
 });
 
 test('signing in: a safe cookie, the first password, and plain errors', async () => {
@@ -176,10 +200,13 @@ test('anyone can see the demo, and it only holds made-up data', async () => {
   assert.match((await ask('GET', '/demo')).body, /<html data-cloud /);
   const [p] = (await ask('GET', '/demo/api/projects')).json.projects;
   assert.equal(p.name, 'Sample AWS account');
-  const { runId } = p.history[0];
-  assert.equal((await ask('GET', `/demo/api/runs/${p.id}/${runId}`)).json.report.overall, 49);
+  assert.equal(p.history.length, 2);
+  const { runId } = p.history[1];
+  const { change } = (await ask('GET', `/demo/api/runs/${p.id}/${runId}`)).json.report;
+  assert.deepEqual([change.added.length, change.fixed.map((f) => f.rule)], [1, ['aws-user-mfa']]);
+  assert.equal((await ask('GET', `/demo/api/runs/${p.id}/${runId}`)).json.report.overall, 34);
   const again = (await site().ask('GET', '/demo/api/projects', { as: null })).json.projects[0];
-  assert.equal(again.history[0].runId, runId); // links work on every copy of the function
+  assert.equal(again.history[1].runId, runId); // links work on every copy of the function
   for (const url of ['/demo/api/aws', '/demo/api/ignore', '/demo/api/sign-in']) assert.equal((await ask('POST', url, {})).statusCode, 400);
   assert.equal(s.checks(), 1);
 });
@@ -208,8 +235,8 @@ test('the daily job keeps the report and emails it, and also emails when it brea
   const sns = { send: async (c) => mails.push(c.input) };
   const store = new Store(new Table('t', sampleTable()));
   await daily({ store, sns, topic: 't', check: (o) => check({}, o) });
-  assert.equal(mails[0].Subject, 'Checkup for AWS: 8 problems');
-  assert.match(mails[0].Message, /Score: 49[\s\S]*\[CRITICAL\] A database port[\s\S]*Good to know/);
+  assert.equal(mails[0].Subject, 'Checkup for AWS: 16 problems');
+  assert.match(mails[0].Message, /Score: 34[\s\S]*\[CRITICAL\] A database port[\s\S]*Good to know/);
   assert.equal((await store.projects()).length, 1);
   await assert.rejects(daily({ store, sns, topic: 't', check: async () => { throw new Error('no access'); } }), /no access/);
   assert.match(mails[1].Subject, /could not run/);

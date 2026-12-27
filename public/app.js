@@ -160,7 +160,7 @@ function signIn(session = '', email = '') {
 // What the start page checks. Kept while the page is open, so going back does not change it.
 let mode = CLOUD ? 'aws' : 'folder';
 const MODES = CLOUD ? {
-  aws: ['My AWS account', 'Looks for ports and storage open to the whole internet, and for things you pay for but do not use.', awsForm],
+  aws: ['My AWS account', 'Looks for weak sign-ins, for servers and data open to the whole internet, and for things you pay for but do not use.', awsForm],
 } : {
   folder: ['My project', 'Looks for leaked keys, unsafe code, vulnerable packages and bugs, then scores the project out of 100.', checkForm],
   repo: ['A GitHub repo', 'Tells you whether a repo from the internet looks safe, and whether you may import it, before you download it yourself.', repoForm],
@@ -285,7 +285,7 @@ function problem(report, items, { added = new Set(), ignore = null, ignored = fa
   const LIMIT = 50;
   const undo = ignored ? 'Count again' : 'Not a real problem';
   const body = () => h('div', { class: 'body' },
-    h('dl', {}, h('div', {}, h('dt', {}, f.area === 'review' ? 'How it happens' : 'What it means'), h('dd', {}, f.meaning)), h('div', {}, h('dt', {}, f.area === 'trust' ? 'What to do' : 'How to fix it'), h('dd', {}, f.fix))),
+    h('dl', {}, h('div', {}, h('dt', {}, f.area === 'review' ? 'How it happens' : 'What it means'), h('dd', {}, f.meaning)), h('div', {}, h('dt', {}, f.area === 'trust' ? 'What to do' : 'How to fix it'), h('dd', {}, f.fix)), f.cis && h('div', {}, h('dt', {}, 'Industry rule'), h('dd', {}, `CIS AWS Foundations Benchmark 5.0, ${f.cis}`))),
     items.some((i) => i.file || i.details) && h('div', {}, h('h3', {}, items.length > 1 ? `Found in ${items.length} places` : 'Where'),
       h('ul', { class: 'places' }, items.slice(0, LIMIT).map((i) => h('li', {},
         h('div', {}, place(report, i), titles.size > 1 && h('span', { class: 'muted' }, ` ${i.title}`), i.details && !i.details.includes('\n') && h('span', { class: 'muted' }, ` ${i.details}`)),

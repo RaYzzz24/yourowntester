@@ -23,11 +23,14 @@ const isText = (...values) => values.every((v) => typeof v === 'string' && v.len
 
 class UserError extends Error {}
 
-/** The one made-up report that visitors see at /demo. Its date is fixed, so links keep working on every copy of this program. */
+/** The made-up reports that visitors see at /demo: yesterday's, and today's with one problem fixed and one new. The dates are fixed, so links keep working on every copy of this program. */
 async function makeDemo() {
   const kept = new Map();
   const store = new Store({ read: async (id, name) => kept.get(`${id}/${name}`) ?? null, write: async (id, name, value) => { kept.set(`${id}/${name}`, value); }, ids: async () => [...kept.keys()].filter((k) => k.endsWith('/project')).map((k) => k.split('/')[0]) });
-  await store.save({ ...await checkAws({ connect: sampleAccount(), name: 'Sample AWS account' }), finishedAt: '2026-12-26T03:17:00.000Z' });
+  const yesterday = (name, region, input) => (name === 'ListMFADevices' && input.UserName === 'admin' ? { MFADevices: [] } : name === 'DescribeLoadBalancers' ? {} : undefined);
+  for (const [finishedAt, change] of [['2026-12-25T03:17:00.000Z', yesterday], ['2026-12-26T03:17:00.000Z']]) {
+    await store.save({ ...await checkAws({ connect: sampleAccount({ change }), name: 'Sample AWS account', latest: (folder) => store.latest(idOf(folder)) }), finishedAt });
+  }
   return store;
 }
 
