@@ -146,8 +146,10 @@ test('a download with the wrong checksum is deleted', async (t) => {
   const dir = path.join(base, 'tool');
   await assert.rejects(install('tool', { tool: { url, sha256: '0'.repeat(64) }, dir }), /checksum/);
   assert.deepEqual(readdirSync(base), []);
-  await install('tool', { tool: { url, sha256: createHash('sha256').update('not the real tool').digest('hex') }, dir });
-  assert.ok(existsSync(path.join(dir, 'tool.exe')));
+  const good = { tool: { url, sha256: createHash('sha256').update('not the real tool').digest('hex') }, dir };
+  await Promise.all([install('tool', good), install('tool', good), install('tool', good)]); // as when two copies start at once
+  assert.deepEqual(readdirSync(base), ['tool']);
+  assert.deepEqual(readdirSync(dir).sort(), ['.ok', 'tool.exe']);
 });
 
 test('the copy for Deep review has the code but no private files', async (t) => {
