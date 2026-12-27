@@ -2,7 +2,9 @@
 
 **Find out how healthy your project is, and whether a GitHub repo looks safe before you use it.**
 
-Checkup runs on your own Windows PC. Point it at a project folder, of any size, or paste a GitHub link. It runs several well-known security scanners, explains what they find in plain words, and gives you one clear answer.
+Checkup runs on your own Windows PC. Point it at a project folder, of any size, or paste a GitHub link. It runs several well-known security scanners, explains what they find in plain words, and gives you one clear answer. A second version checks an AWS account, and runs in the cloud.
+
+**[Open the live AWS demo](https://sqoc3wpr2kp46qxdbvulg2d5pi0garjy.lambda-url.ap-south-1.on.aws/demo)**, which shows a report with made-up data.
 
 ![The report for a project: a score of 49 out of 100, the areas that were checked, and a list of problems](docs/report.png)
 
@@ -71,7 +73,7 @@ It works for public GitHub repos up to 1 GB. **My project** does not look for si
 
 ## Checkup for AWS
 
-This part runs completely in your own AWS account, as a private website. Nothing is installed or saved on your PC. It checks every region, scores the account out of 100, keeps the reports and emails you one each morning.
+This part runs completely in your own AWS account, as a private website. Nothing is installed or saved on your PC. It checks every region, scores the account out of 100, keeps the reports and emails you one each morning. [See the live demo](https://sqoc3wpr2kp46qxdbvulg2d5pi0garjy.lambda-url.ap-south-1.on.aws/demo).
 
 | Area | Share of the score | What it looks for |
 |---|---|---|
