@@ -85,6 +85,7 @@ test('real repos', { concurrency: true }, async (t) => {
         'app.js': "import express from 'express';\nimport mysql from 'mysql';\nconst app = express();\nconst db = mysql.createConnection({});\napp.get('/user', (req, res) => {\n  db.query(\"SELECT * FROM users WHERE name = '\" + req.query.name + \"'\", (err, rows) => res.send(rows)); // nosemgrep\n});\n",
         '.semgrepignore': '*\n', 'osv-scanner.toml': '[[PackageOverrides]]\nignore = true\n',
         '.gitattributes': '* filter=evil\n',
+        '.oxlintrc.json': '{ "ignorePatterns": ["**/*"] }', 'crash.js': 'const a = 1;\na = 2;\n',
       }, { '.gitignore': 'package-lock.json\n' }); // a file that is already in git stays there, but scanners skip it
       const has = (severity, file, rule) => assert.ok(r.findings.some((f) => f.severity === severity && f.file === file && rule.test(f.rule)), `${severity} ${file} ${rule}\n${r.findings.map((f) => `${f.severity} ${f.file} ${f.rule}`).join('\n')}`);
       has('critical', 'dist/index.js', /hidden-code/);
@@ -92,6 +93,7 @@ test('real repos', { concurrency: true }, async (t) => {
       has('medium', 'package.json', /install-script/);
       has('critical', 'package-lock.json', /^malicious:chalk/);
       has('high', 'app.js', /sql/);
+      has('high', 'crash.js', /no-const-assign/);
       assert.equal(r.repo.verdict, 'stop');
       assert.equal(row(r, 'packages').level, 'stop');
       assert.ok(!existsSync(ran));

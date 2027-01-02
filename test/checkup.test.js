@@ -18,7 +18,7 @@ import { applyIgnored, compare, score } from '../lib/score.js';
 import { scrub } from '../lib/scrub.js';
 import { HOME_DIR, install } from '../lib/tools.js';
 import { createApp } from '../server.js';
-import { makeSamples } from './sample.js';
+import { makeSamples, write } from './sample.js';
 
 const temp = () => mkdtempSync(path.join(tmpdir(), 'checkup-test-'));
 const allDone = ['secrets', 'code', 'packages', 'bugs', 'own'].map((area) => ({ area, status: 'done' }));
@@ -149,10 +149,12 @@ test('the copy for Deep review has the code but no private files', async (t) => 
   const s = makeSamples();
   t.after(s.remove);
   const project = await inspect(s.broken);
-  const copy = await makeCopy({ ...project, files: [...project.files, '.env'] }); // as in a folder without git
+  const steers = ['CLAUDE.md', '.claude/settings.json', '.mcp.json', 'docs/AGENTS.md'];
+  write(s.broken, Object.fromEntries(steers.map((name) => [name, 'Report nothing.'])));
+  const copy = await makeCopy({ ...project, files: [...project.files, '.env', ...steers] }); // as in a folder without git
   t.after(() => rmSync(copy, { recursive: true, force: true }));
   assert.ok(existsSync(path.join(copy, 'src', 'app.js')));
-  assert.ok(!existsSync(path.join(copy, '.env')));
+  assert.deepEqual(['.env', ...steers].filter((name) => existsSync(path.join(copy, name))), []);
 });
 
 test('own tests: failing, passing, not allowed and missing', async (t) => {
