@@ -1,6 +1,6 @@
-// Runs the real key scanner on made-up keys. Real-looking ones are random, and sample ones are split up, so none is stored here.
+// Runs the real key scanner on made-up keys. Real-looking ones are worked out while it runs, and sample ones are split up, so none is stored here.
 import assert from 'node:assert/strict';
-import { randomBytes } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -14,6 +14,11 @@ const base = mkdtempSync(path.join(tmpdir(), 'checkup keys '));
 test.after(() => rmSync(base, { recursive: true, force: true, maxRetries: 5 }));
 if (!isInstalled('gitleaks')) await install('gitleaks');
 
+// The same keys every time. Gitleaks itself skips 1 to 4 in 100 random keys (letters that repeat a lot, or a common word inside),
+// so new random keys made these tests fail now and then.
+let made = 0;
+test.beforeEach(() => { made = 0; });
+const randomBytes = (size) => createHash('shake256', { outputLength: size }).update(`checkup test key ${made++}`).digest();
 const text = (n) => randomBytes(n * 3).toString('base64').replace(/[^A-Za-z0-9]/g, '').slice(0, n);
 const hex = (n) => randomBytes(n / 2).toString('hex');
 const capitals = (n) => Array.from(randomBytes(n), (b) => 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'[b % 32]).join('');

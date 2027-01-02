@@ -3,6 +3,9 @@ import { generateKeyPairSync, sign } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
+import { SNSClient } from '@aws-sdk/client-sns';
+import { STSClient } from '@aws-sdk/client-sts';
 import { CognitoJwtVerifier } from 'aws-jwt-verify';
 import { daily, email } from '../cloud/daily.js';
 import { sampleAccount } from '../cloud/sample-account.js';
@@ -52,6 +55,22 @@ test('it only sends requests that read, and the function may send exactly those'
   const needs = { 's3:ListBuckets': 's3:ListAllMyBuckets', 's3:GetPublicAccessBlock': 's3:GetBucketPublicAccessBlock', 's3control:GetPublicAccessBlock': 's3:GetAccountPublicAccessBlock' };
   const wanted = new Set(sent.filter((n) => n !== 'sts:GetCallerIdentity').map((n) => needs[n] ?? n)); // AWS always allows that one
   assert.deepEqual([...wanted].sort(), [...allowed].sort());
+});
+
+test('the program may change nothing but its own table, its own email and the off switch', () => {
+  const actions = [...new Set(template.matchAll(/\b([a-z0-9]+:(?:[A-Z]\w*\*?|\*))(?=['\],\s])/g).map((m) => m[1]))];
+  assert.deepEqual(actions.filter((a) => !/:(Describe|Get|List)\w+$/.test(a)).sort(), ['dynamodb:PutItem', 'dynamodb:Query', 'lambda:InvokeFunction', 'lambda:PutFunctionConcurrency']);
+});
+
+test('the limits that keep it free are still there', () => {
+  for (const limit of [/BillingMode: PROVISIONED/, /ReadCapacityUnits: 5\n/, /WriteCapacityUnits: 5\n/, /ReservedConcurrentExecutions: !If \[HasCap, !Ref Cap/, /RetentionInDays: 7\n/, /MaximumRetryAttempts: 0\n/, /Period: 3600\n/, /Threshold: 1000\n/, /AlarmActions: \[!GetAtt SwitchOff\.Arn/, /Amount: 1\n/, /AllowAdminCreateUserOnly: true/]) assert.match(template, limit);
+});
+
+test('each region is connected to once, so its connections are used again', async () => {
+  const places = [];
+  const connect = sampleAccount();
+  await checkAws({ connect: (region) => { places.push(region); return connect(region); } });
+  assert.deepEqual(places.sort(), ['ap-south-1', 'us-east-1']);
 });
 
 test('a block on the whole account closes every bucket', async () => {
@@ -157,6 +176,15 @@ test('another website cannot act for you, and odd requests are refused', async (
   assert.equal(s.checks(), 0);
 });
 
+test('a request that is too big or unreadable is refused before anything runs', async () => {
+  const web = createWeb({ store: null, auth: { isSignedIn: async () => true } });
+  const post = async (body, more) => (await web({ rawPath: '/api/ignore', headers: { origin: 'https://me.example', 'content-type': 'application/json' }, cookies: ['__Host-checkup=x'], body, requestContext: { domainName: 'me.example', http: { method: 'POST' } }, ...more })).statusCode;
+  assert.equal(await post('x'.repeat(500_001)), 413);
+  assert.equal(await post(Buffer.from('x'.repeat(500_001)).toString('base64'), { isBase64Encoded: true }), 413);
+  assert.equal(await post('{'), 400);
+  for (const body of ['null', '5', '[]', '"x"', undefined]) assert.equal(await post(body), 400, body);
+});
+
 test('reports are kept in the table, and the next one shows what changed', async () => {
   let fixed = false;
   const s = site({ change: (name, region) => (fixed && name === 'DescribeAddresses' && region === 'us-east-1' ? { Addresses: [] } : undefined) });
@@ -190,6 +218,9 @@ test('signing in: a safe cookie, the first password, and plain errors', async ()
   const [wrong, unknown] = [await go({ email: 'me@example.com', password: 'x' }), (answer = error('UserNotFoundException'), await go({ email: 'you@example.com', password: 'x' }))];
   assert.equal(wrong.statusCode, 400);
   assert.equal(wrong.body, unknown.body); // does not tell which emails exist
+  answer = error('InvalidParameterException');
+  assert.equal((await go({ email: 'not an email', password: 'x' })).body, wrong.body);
+  for (const body of [{}, { email: 'a@b.c' }, { email: ['a'], password: 'x' }, { email: 'a@b.c', password: 'x'.repeat(3000) }, { email: 'a@b.c', password: 'x', session: 5 }]) assert.match((await go(body)).json.error, /Enter your email/);
   assert.match((await s.ask('POST', '/api/sign-out', { as: null })).cookies[0], /Max-Age=0/);
 });
 
@@ -242,4 +273,35 @@ test('the daily job keeps the report and emails it, and also emails when it brea
   assert.match(mails[1].Subject, /could not run/);
   const gap = email(await check({ change: (name) => { if (name === 'ListBuckets') throw error('AccessDenied'); } }));
   assert.match(gap.Subject, /not complete/);
+});
+
+test('a check that hangs still sends an email before AWS stops the program', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const mails = [];
+  const job = daily({ store: new Store(new Table('t', sampleTable())), sns: { send: async (c) => mails.push(c.input) }, topic: 't', check: () => new Promise(() => {}) });
+  const failed = assert.rejects(job, /took too long/);
+  t.mock.timers.tick(Number(/Timeout: (\d{3})\n/.exec(template)[1]) * 1000 - 5000);
+  await failed;
+  assert.match(mails[0].Subject, /could not run/);
+});
+
+test('a long email says how much it leaves out', () => {
+  const many = (severity) => Array.from({ length: 60 }, (_, i) => ({ severity, title: `${severity} ${i}`, file: 'f', details: '', fix: 'x' }));
+  const { Message } = email({ overall: 1, grade: 'At risk', checks: [], findings: [...many('high'), ...many('info')] });
+  assert.equal(Message.match(/And 10 more\./g).length, 2);
+});
+
+test('the real program sends visitors to the website and the scheduler to the daily job', async (t) => {
+  Object.assign(process.env, { TABLE: 't', TOPIC: 'topic', POOL, CLIENT: 'site', AWS_REGION: 'ap-south-1' });
+  const mails = [];
+  t.mock.method(SNSClient.prototype, 'send', async (c) => { mails.push(c.input); });
+  t.mock.method(STSClient.prototype, 'send', async () => { throw error('CredentialsProviderError'); });
+  t.mock.method(DynamoDBClient.prototype, 'send', async () => { throw new Error('not expected'); });
+  const { handler } = await import('../cloud/handler.js');
+  const visit = async (rawPath) => (await handler({ rawPath, headers: {}, requestContext: { domainName: 'x', http: { method: 'GET' } } })).statusCode;
+  assert.equal(await visit('/'), 200);
+  assert.equal(await visit('/api/projects'), 401);
+  assert.equal(mails.length, 0);
+  await assert.rejects(handler({}), /no AWS login/);
+  assert.deepEqual([mails[0].TopicArn, mails[0].Subject], ['topic', 'Checkup for AWS could not run']);
 });

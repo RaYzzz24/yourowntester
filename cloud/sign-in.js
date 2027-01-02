@@ -5,6 +5,7 @@ export class SignInError extends Error {}
 const TEXT = {
   NotAuthorizedException: 'The email or password is not right, or the first password has expired.',
   UserNotFoundException: 'The email or password is not right, or the first password has expired.',
+  InvalidParameterException: 'The email or password is not right, or the first password has expired.',
   CodeMismatchException: 'That took too long. Sign in again.',
   InvalidPasswordException: 'Choose a password with at least 12 characters, with capital and small letters and a number.',
   TooManyRequestsException: 'Too many tries. Wait a few minutes.',

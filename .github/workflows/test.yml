@@ -24,7 +24,7 @@ jobs:
           node-version: 24
       - run: npm ci
       - run: node --test test/aws.test.js
-      - run: npm audit --omit=dev --audit-level=high
+      - run: npm audit --audit-level=high
       - run: sam validate --lint --template cloud/template.yaml
       - run: sam build --template cloud/template.yaml
       - name: The packed program starts and shows the demo
