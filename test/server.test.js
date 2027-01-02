@@ -24,7 +24,8 @@ async function start(t, stubs) {
     const reader = (await fetch(`${base}/api/events`)).body.getReader();
     const { value } = await reader.read();
     await reader.cancel();
-    return JSON.parse(new TextDecoder().decode(value).slice('data: '.length));
+    // Two messages can arrive together; the last one is the newest.
+    return JSON.parse(new TextDecoder().decode(value).trim().split('\n\n').at(-1).slice('data: '.length));
   };
   const finished = async () => {
     for (let i = 0; i < 100; i++) {

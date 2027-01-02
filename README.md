@@ -2,7 +2,9 @@
 
 **Find out how healthy your project is, and whether a GitHub repo looks safe before you use it.**
 
-Checkup runs on your own Windows PC. Point it at a project folder, of any size, or paste a GitHub link. It runs several well-known security scanners, explains what they find in plain words, and gives you one clear answer.
+Checkup runs on your own Windows PC. Point it at a project folder, of any size, or paste a GitHub link. It runs several well-known security scanners, explains what they find in plain words, and gives you one clear answer. A second version checks an AWS account, and runs in the cloud.
+
+**[Open the live AWS demo](https://sqoc3wpr2kp46qxdbvulg2d5pi0garjy.lambda-url.ap-south-1.on.aws/demo)**, which shows a report with made-up data.
 
 ![The report for a project: a score of 49 out of 100, the areas that were checked, and a list of problems](docs/report.png)
 
@@ -10,6 +12,7 @@ Checkup runs on your own Windows PC. Point it at a project folder, of any size, 
 
 - **Score your own project out of 100.** See leaked keys, unsafe code, vulnerable packages and likely bugs, with what each one means and how to fix it.
 - **Check a GitHub repo before you use it.** Find out whether it looks harmful, whether its licence lets you use it, and how to import it.
+- **Check your AWS account.** A [separate private website](#checkup-for-aws), which runs in the cloud, finds ports and storage open to the whole internet, and things you pay for but do not use.
 - **Track your progress.** Each report shows what is new and what was fixed since the last check.
 - **Remove false alarms.** Mark one as "Not a real problem" and the score updates. You can undo it.
 - **Get help fixing things.** Copy the list of problems, ready to paste into Claude.
@@ -49,6 +52,7 @@ Choose **My project** and pick a folder.
 
 - Any critical problem limits the score to 49. Any high problem limits it to 79.
 - An area that was not checked is left out and marked "Not checked". If a security check fails, the result is "Incomplete" and there is no score.
+- Made-up keys, file fingerprints and ids are listed under "Good to know" and cost no points. They are never hidden, in case one is real after all.
 - Folders listed in `.gitignore` are skipped, because they usually hold downloads or build output.
 - A high score means these checks found nothing. It does not prove the project has no bugs.
 
@@ -66,6 +70,61 @@ You get a verdict and five answers: does it look harmful, are the packages it br
 - "No warning signs found" is a good sign, not a promise. New or clever tricks can be missed, and the package on npm can differ from the code on GitHub.
 
 It works for public GitHub repos up to 1 GB. **My project** does not look for signs of harmful code, so use the link for other people's repos.
+
+## Checkup for AWS
+
+This part runs completely in your own AWS account, as a private website. Nothing is installed or saved on your PC. It checks every region, scores the account out of 100, keeps the reports and emails you one each morning. [See the live demo](https://sqoc3wpr2kp46qxdbvulg2d5pi0garjy.lambda-url.ap-south-1.on.aws/demo).
+
+| Area | Share of the score | What it looks for |
+|---|---|---|
+| Who can sign in | 30 | An owner login without MFA or with an access key, users without MFA, old and forgotten access keys |
+| Servers and ports | 25 | Databases, server logins and other ports open to the whole internet, and servers that still allow IMDSv1 |
+| Public data | 25 | S3 buckets, disk copies and databases that people outside can reach |
+| Paid for but unused | 10 | Stopped servers and databases, disks without a server, idle load balancers, reserved IP addresses nobody uses |
+
+Problems that match a rule in the [CIS AWS Foundations Benchmark 5.0](https://docs.aws.amazon.com/securityhub/latest/userguide/cis-aws-foundations-benchmark.html) show its number. It covers a small part of that standard, not all of it. It also lists running servers, databases and NAT gateways, as a reminder. Amounts are estimates at US prices.
+
+```mermaid
+flowchart LR
+  You[Your browser] -->|HTTPS| L[Lambda: website and checks]
+  S[EventBridge Scheduler] -->|every morning| L
+  L -->|who is this?| C[Cognito]
+  L -->|only reads| A[Sign-in, server, database and storage settings]
+  L -->|keeps reports| D[DynamoDB]
+  L --> N[SNS] --> E[Your email]
+```
+
+### Why it is built this way
+
+- **Only you can sign in.** Cognito holds one user, and nobody can register. Every request except the page itself and the demo needs a valid sign-in.
+- **It cannot change your account.** Its role may read the settings above, use its own table and send its own email. A test fails if the code asks for more than the role allows.
+- **A gap never looks like a clean result.** If one region, bucket or user cannot be read, there is no score.
+- **It is made to stay in the always-free limits.** The table has a fixed low capacity, logs are deleted after 7 days, and a budget emails you as soon as the account costs more than one cent in a month.
+- **Strangers cannot run up a bill.** The website handles a few requests at a time. After more than 1,000 requests in an hour it switches itself off and emails you, and AWS does not charge for the requests it then refuses. Visitors to the demo cannot start a check.
+
+### Put it in your account
+
+It runs in the AWS account you are signed in to, and only that account pays if anything is ever charged. You need no programs and no access keys. Open [CloudShell](https://console.aws.amazon.com/cloudshell/home) in the AWS console, in the region you want, and paste this with your own email:
+
+```bash
+git clone https://github.com/RaYzzz24/yourowntester.git && cd yourowntester
+sam build --template cloud/template.yaml
+sam deploy --stack-name checkup --resolve-s3 --capabilities CAPABILITY_IAM --parameter-overrides Email=you@example.com
+```
+
+At the end it prints the address of your website and of its demo. You get two emails: one with your first password, and one with a link to confirm the daily report.
+
+If `aws lambda get-account-settings --query AccountLimit.ConcurrentExecutions` prints 10, add `Cap=0` after your email. If the website ever switches itself off, the `SwitchOn` line from the end of the deployment starts it again.
+
+To remove everything, reports included, run `sam delete --stack-name checkup` in the same place.
+
+### See it without AWS
+
+This opens the same website on your PC with made-up data. Any email and password work.
+
+```powershell
+npm run demo
+```
 
 ## Your projects and your privacy
 
@@ -89,10 +148,11 @@ On a running app, Checkup opens pages, presses nothing, and blocks requests that
 - Scanners raise false alarms and miss things. Treat a report as a starting point.
 - Unity, Unreal and Godot projects get code, key and package checks. Nothing plays the game.
 - Pages behind a login are not tested.
+- Checkup for AWS looks at IAM users, EC2, load balancers, RDS and S3. It does not read what IAM policies allow, or check other services. It does not read your bill, so other services can still cost money.
 
 ## Changing it
 
-It is plain Node.js, HTML, CSS and JavaScript, with one dependency and no build step.
+It is plain Node.js, HTML, CSS and JavaScript, with Playwright and the AWS SDK as its only dependencies, and no build step.
 
 ```powershell
 npm install
